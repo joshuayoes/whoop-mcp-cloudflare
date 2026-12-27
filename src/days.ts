@@ -137,7 +137,7 @@ export interface CycleDays {
   /** Every cycle fetched, oldest first, including a few outside the range. */
   all: Cycle[];
   /** Each day in the range, oldest first. A day with no cycle has an empty list. */
-  days: { day: number; cycles: Cycle[] }[];
+  days: { day: number; date: string; cycles: Cycle[]; main: Cycle | undefined }[];
 }
 
 export async function loadCycles(client: WhoopClient, plan: Plan, now: number): Promise<CycleDays> {
@@ -147,13 +147,15 @@ export async function loadCycles(client: WhoopClient, plan: Plan, now: number): 
   const byDay = Map.groupBy(all, cycleDay);
   const days = [];
   for (let day = range.first; day <= range.last; day++) {
-    days.push({ day, cycles: byDay.get(day) ?? [] });
+    const cycles = byDay.get(day) ?? [];
+    days.push({ day, date: formatDay(day), cycles, main: mainCycle(cycles, now) });
   }
   return { range, all, days };
 }
 
 /** The cycle that stands for a day. There is nearly always one; if not, the longest wins. */
-export function mainCycle(cycles: Cycle[], now: number): Cycle | undefined {
+function mainCycle(cycles: Cycle[], now: number): Cycle | undefined {
+  if (cycles.length < 2) return cycles[0];
   const length = (cycle: Cycle) => (cycle.end ? Date.parse(cycle.end) : now) - Date.parse(cycle.start);
   return cycles.toSorted((a, b) => length(b) - length(a))[0];
 }
