@@ -1,24 +1,27 @@
 import OAuthProvider, { GrantType, OAuthError } from "@cloudflare/workers-oauth-provider";
-import { createMcpHandler } from "@modelcontextprotocol/server";
-import { isOwner, tokenStore, type Env, type SessionProps } from "./config";
+import { isOwner, tokenStore, toolRunner, type Env, type SessionProps } from "./config";
 import { isClaudeRedirect, signInHandler } from "./sign-in";
-import { createServer } from "./tools";
 import { warmUp } from "./warm";
 
 export { TokenStore } from "./token-store";
+export { ToolRunner } from "./tool-runner";
 
 const DAY_SECONDS = 86_400;
 
 const mcpHandler = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext<Partial<SessionProps>>) {
     // Every tool call is its own request, so this runs on each one.
-    if (!isOwner(env, ctx.props?.whoopUserId)) {
+    const whoopUserId = ctx.props?.whoopUserId;
+    if (whoopUserId === undefined || !isOwner(env, whoopUserId)) {
       return Response.json(
         { error: "forbidden", error_description: "This connector's OWNER_WHOOP_ID is missing or is a different WHOOP account." },
         { status: 403 }
       );
     }
-    return createMcpHandler(() => createServer(env)).fetch(request);
+    // Claude's token has done its job, so it goes no further.
+    const headers = new Headers(request.headers);
+    headers.delete("Authorization");
+    return toolRunner(env).handleMcp(whoopUserId, new Request(request, { headers }));
   }
 } satisfies ExportedHandler<Env, unknown, unknown, Partial<SessionProps>>;
 
