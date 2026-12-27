@@ -55,7 +55,10 @@ const TRENDS_INPUT = z.object({
     .describe("How many days back to look, including today.")
 });
 
-export function createServer(env: Env): McpServer {
+type Tool = (client: WhoopClient, now: number) => Promise<unknown>;
+
+export function createServer(env: Env, newClient = () => new WhoopClient(env)): McpServer {
+  const run = (tool: Tool) => runTool(newClient, tool);
   const server = new McpServer({ name: "whoop", version: "1.0.0" }, { instructions: INSTRUCTIONS });
 
   server.registerTool(
@@ -66,7 +69,7 @@ export function createServer(env: Env): McpServer {
       inputSchema: SUMMARY_INPUT,
       annotations: READ_ONLY
     },
-    ({ date }) => run(env, (client, now) => dailySummary(client, now, date))
+    ({ date }) => run((client, now) => dailySummary(client, now, date))
   );
 
   server.registerTool(
@@ -77,7 +80,7 @@ export function createServer(env: Env): McpServer {
       inputSchema: RANGE_INPUT,
       annotations: READ_ONLY
     },
-    (input) => run(env, (client, now) => recovery(client, now, { ...input, days: 7 }))
+    (input) => run((client, now) => recovery(client, now, { ...input, days: 7 }))
   );
 
   server.registerTool(
@@ -89,7 +92,7 @@ export function createServer(env: Env): McpServer {
       annotations: READ_ONLY
     },
     ({ include_naps, ...input }) =>
-      run(env, (client, now) => sleep(client, now, { ...input, days: 7 }, include_naps))
+      run((client, now) => sleep(client, now, { ...input, days: 7 }, include_naps))
   );
 
   server.registerTool(
@@ -100,7 +103,7 @@ export function createServer(env: Env): McpServer {
       inputSchema: RANGE_INPUT,
       annotations: READ_ONLY
     },
-    (input) => run(env, (client, now) => activity(client, now, { ...input, days: 7 }))
+    (input) => run((client, now) => activity(client, now, { ...input, days: 7 }))
   );
 
   server.registerTool(
@@ -112,15 +115,15 @@ export function createServer(env: Env): McpServer {
       inputSchema: TRENDS_INPUT,
       annotations: READ_ONLY
     },
-    ({ metrics, days }) => run(env, (client, now) => trends(client, now, metrics, days))
+    ({ metrics, days }) => run((client, now) => trends(client, now, metrics, days))
   );
 
   return server;
 }
 
-async function run(env: Env, tool: (client: WhoopClient, now: number) => Promise<unknown>) {
+async function runTool(newClient: () => WhoopClient, tool: Tool) {
   try {
-    const result = await tool(new WhoopClient(env), Date.now());
+    const result = await tool(newClient(), Date.now());
     return { content: [{ type: "text" as const, text: JSON.stringify(result) }] };
   } catch (error) {
     const text =

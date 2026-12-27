@@ -3,6 +3,7 @@ import { createMcpHandler } from "@modelcontextprotocol/server";
 import { isOwner, tokenStore, type Env, type SessionProps } from "./config";
 import { isClaudeRedirect, signInHandler } from "./sign-in";
 import { createServer } from "./tools";
+import { warmUp } from "./warm";
 
 export { TokenStore } from "./token-store";
 
@@ -65,3 +66,7 @@ export default {
     return provider.fetch(request, env, ctx);
   }
 } satisfies ExportedHandler<Env>;
+
+// Only makes the first request faster, so a failure here must not stop the Worker from starting.
+// Don't await it: a top-level await that fails or never settles does stop it.
+warmUp().catch(() => {});
