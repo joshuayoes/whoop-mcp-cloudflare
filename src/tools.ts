@@ -1,5 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/server";
-import { z } from "zod";
+// Not `import { z }`: that form bundles all of Zod, including every translation.
+import * as z from "zod";
 import type { Env } from "./config";
 import {
   cycleDay,
