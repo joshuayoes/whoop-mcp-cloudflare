@@ -1,0 +1,67 @@
+import OAuthProvider, { GrantType, OAuthError } from "@cloudflare/workers-oauth-provider";
+import { createMcpHandler } from "@modelcontextprotocol/server";
+import { isOwner, tokenStore, type Env, type SessionProps } from "./config";
+import { isClaudeRedirect, signInHandler } from "./sign-in";
+import { createServer } from "./tools";
+
+export { TokenStore } from "./token-store";
+
+const DAY_SECONDS = 86_400;
+
+const mcpHandler = {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext<Partial<SessionProps>>) {
+    // Every tool call is its own request, so this runs on each one.
+    if (!isOwner(env, ctx.props?.whoopUserId)) {
+      return Response.json(
+        { error: "forbidden", error_description: "This connector's OWNER_WHOOP_ID is missing or is a different WHOOP account." },
+        { status: 403 }
+      );
+    }
+    return createMcpHandler(() => createServer(env)).fetch(request);
+  }
+} satisfies ExportedHandler<Env, unknown, unknown, Partial<SessionProps>>;
+
+function createProvider(origin: string): OAuthProvider<Env> {
+  return new OAuthProvider<Env>({
+    apiRoute: "/mcp",
+    apiHandler: mcpHandler as ExportedHandler<Env> & { fetch: ExportedHandlerFetchHandler<Env> },
+    defaultHandler: signInHandler,
+    authorizeEndpoint: "/authorize",
+    tokenEndpoint: "/token",
+    clientRegistrationEndpoint: "/register",
+    clientIdMetadataDocumentEnabled: true,
+    resourceMetadata: { resource: `${origin}/mcp`, resource_name: "WHOOP" },
+    // Claude stays signed in as long as it is used at least once a month.
+    refreshTokenTTL: 30 * DAY_SECONDS,
+    refreshTokenIdleTTL: 30 * DAY_SECONDS,
+    clientRegistrationCallback({ clientMetadata }) {
+      const uris = clientMetadata.redirect_uris;
+      if (Array.isArray(uris) && uris.some(isClaudeRedirect)) return;
+      return { code: "invalid_redirect_uri", description: "Only Claude can use this connector." };
+    },
+    async tokenExchangeCallback({ grantType, props, env }) {
+      if (!isOwner(env, (props as Partial<SessionProps>).whoopUserId)) {
+        throw new OAuthError("invalid_grant", { description: "This WHOOP account isn't the owner." });
+      }
+      // Makes Claude ask for a new sign-in once WHOOP access is gone.
+      if (grantType === GrantType.REFRESH_TOKEN && !(await tokenStore(env).isConnected())) {
+        throw new OAuthError("invalid_grant", { description: "WHOOP is disconnected." });
+      }
+    }
+  });
+}
+
+// The resource URL must match the address in use, which isn't known until a request arrives.
+const providers = new Map<string, OAuthProvider<Env>>();
+
+export default {
+  fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const { origin } = new URL(request.url);
+    let provider = providers.get(origin);
+    if (!provider) {
+      provider = createProvider(origin);
+      providers.set(origin, provider);
+    }
+    return provider.fetch(request, env, ctx);
+  }
+} satisfies ExportedHandler<Env>;

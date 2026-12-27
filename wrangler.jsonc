@@ -1,0 +1,20 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "whoop-mcp",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  // Required by workers-oauth-provider before it will fetch client metadata documents.
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "workers_dev": true,
+  "preview_urls": false,
+  // Without this, a redeploy deletes variables added in the dashboard, such as OWNER_WHOOP_ID.
+  "keep_vars": true,
+  // No id: Wrangler and the Deploy button create the namespace.
+  "kv_namespaces": [{ "binding": "OAUTH_KV" }],
+  "durable_objects": {
+    "bindings": [{ "name": "TOKEN_STORE", "class_name": "TokenStore" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TokenStore"] }],
+  // Off on purpose: request logs would record the login codes in callback URLs.
+  "observability": { "enabled": false }
+}
