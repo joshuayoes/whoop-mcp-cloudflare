@@ -8,15 +8,29 @@ Not affiliated with WHOOP or Anthropic.
 
 You need a WHOOP account, a free [Cloudflare](https://dash.cloudflare.com/sign-up) account, a GitHub or GitLab account for the deploy button, and a Claude plan that allows custom connectors.
 
-1. **Create a WHOOP app.** In the [WHOOP developer dashboard](https://developer-dashboard.whoop.com), create an app with `https://example.com/callback` as a temporary redirect URL. Select these scopes: `read:profile`, `read:recovery`, `read:cycles`, `read:sleep` and `read:workout`. Keep the page open for the Client ID and Client Secret.
+1. **Create a WHOOP app.** Sign in to the [WHOOP developer dashboard](https://developer-dashboard.whoop.com), create an app and fill in the form:
+
+   | Field | What to enter |
+   | --- | --- |
+   | Name | Anything, such as `Claude Connector` |
+   | Logo | Any square JPG or PNG |
+   | Contacts | Your email address |
+   | Privacy policy | `https://github.com/joshuayoes/whoop-mcp-cloudflare#privacy-and-security` |
+   | Redirect URLs | `https://example.com/callback` for now. You'll replace it in step 3. |
+   | Scopes | `read:recovery`, `read:cycles`, `read:sleep`, `read:workout` and `read:profile`. Leave `read:body_measurement` unchecked. |
+   | Webhooks | Leave empty |
+
+   Click **Create App** and keep the page open for the Client ID and Client Secret.
 
 2. **Deploy.** Click the button and enter `WHOOP_CLIENT_ID` and `WHOOP_CLIENT_SECRET`.
 
    [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/joshuayoes/whoop-mcp-cloudflare)
 
-3. **Set the callback URL.** Open your Worker's address, such as `https://whoop-mcp.<your-subdomain>.workers.dev`. Copy the callback URL it shows into your WHOOP app, replacing the temporary one. The page also shows your connector URL and any missing settings.
+3. **Set the callback URL.** In the [Cloudflare dashboard](https://dash.cloudflare.com), open **Workers & Pages** and your new Worker, then visit its address, which ends in `.workers.dev`. Copy the callback URL from that page. Then edit your WHOOP app, replace `https://example.com/callback` with it and save. The two must match exactly. The Worker's page also shows your connector URL and any missing settings.
 
-4. **Add it to Claude.** In Claude's settings, open **Connectors**, add a custom connector with the URL `https://<your-worker>/mcp`, and connect. Approve the request and sign in with WHOOP.
+4. **Add it to Claude.** Open [claude.ai/customize/connectors](https://claude.ai/customize/connectors) and choose **+ Add → Add custom connector**. Paste the connector URL, `https://<your-worker>/mcp`. If you see OAuth client settings, leave them as they are: your WHOOP Client ID and Secret don't go there. Click **Connect**, approve the request and sign in with WHOOP.
+
+   On a Team or Enterprise plan, only an owner can add a custom connector. This is your health data, so a personal account is a better place for it.
 
 5. **Make yourself the owner.** That first sign-in is refused on purpose, and the page shows your WHOOP user ID. In Cloudflare, open your Worker's **Settings → Variables and Secrets**, add a secret named `OWNER_WHOOP_ID` with that number, and deploy.
 
