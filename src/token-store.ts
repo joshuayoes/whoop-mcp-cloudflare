@@ -41,6 +41,8 @@ export class TokenStore extends DurableObject<Env> {
     if (!isOwner(this.env, whoopUserId)) return false;
     const sealed = await this.#seal({ ...tokens, whoopUserId } satisfies StoredTokens);
     this.#put(sealed);
+    // An unfinished disconnect was for the login this one replaces.
+    this.ctx.storage.kv.delete(PENDING);
     return true;
   }
 
@@ -112,7 +114,12 @@ export class TokenStore extends DurableObject<Env> {
     this.ctx.storage.kv.delete(PENDING);
   }
 
-  /** Deletes the tokens, then revokes access at WHOOP. Works once per ticket. */
+  /** Call once Claude's access is gone too. Until then the same ticket can finish the job. */
+  async forgetDisconnect(): Promise<void> {
+    this.ctx.storage.kv.delete(PENDING);
+  }
+
+  /** Deletes the tokens, then revokes access at WHOOP. */
   async finishDisconnect(ticket: string): Promise<{ ok: false } | { ok: true; revoked: boolean }> {
     const ticketHash = await sha256(ticket);
     const pending = this.ctx.storage.kv.get<PendingDisconnect>(PENDING);
@@ -120,7 +127,6 @@ export class TokenStore extends DurableObject<Env> {
       return { ok: false };
     }
     const stored = this.ctx.storage.kv.get<Sealed>(TOKENS);
-    this.ctx.storage.kv.delete(PENDING);
     this.#delete();
 
     // The login's own token is the newest, and a refresh in progress can't have replaced it.

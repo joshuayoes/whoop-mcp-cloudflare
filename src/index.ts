@@ -7,6 +7,8 @@ export { TokenStore } from "./token-store";
 export { ToolRunner } from "./tool-runner";
 
 const DAY_SECONDS = 86_400;
+/** Claude's registration is well under this. Each one is kept for 90 days, so big ones add up. */
+const MAX_REGISTRATION_BYTES = 8 * 1024;
 
 const mcpHandler = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext<Partial<SessionProps>>) {
@@ -63,12 +65,30 @@ function createProvider(origin: string): OAuthProvider<Env> {
   });
 }
 
+const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
+
 // The resource URL must match the address in use, which isn't known until a request arrives.
 const providers = new Map<string, OAuthProvider<Env>>();
 
 export default {
-  fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    const { origin } = new URL(request.url);
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const url = new URL(request.url);
+    // The sign-in library only works over HTTPS, except on this computer.
+    if (url.protocol === "http:" && !LOCAL_HOSTS.includes(url.hostname)) {
+      url.protocol = "https:";
+      return Response.redirect(url.toString(), 308);
+    }
+    if (url.pathname === "/register" && request.method === "POST") {
+      const body = await request.arrayBuffer();
+      if (body.byteLength > MAX_REGISTRATION_BYTES) {
+        return Response.json(
+          { error: "invalid_client_metadata", error_description: "That registration is too large." },
+          { status: 413 }
+        );
+      }
+      request = new Request(request, { body });
+    }
+    const { origin } = url;
     let provider = providers.get(origin);
     if (!provider) {
       provider = createProvider(origin);
