@@ -1,4 +1,4 @@
-import { formatDay, mainCycle, type CycleDays } from "./days";
+import { formatDay, type CycleDays } from "./days";
 import { asleepMs, duration, kcal, round, scoreOf, type Unscored } from "./format";
 import type { Cycle, Recovery, Sleep } from "./whoop";
 
@@ -38,26 +38,27 @@ export interface TrendRecords {
 
 interface Point {
   day: number;
+  date: string;
   value: number | Unscored | null;
   /** Today's strain and energy are still adding up, so they don't count towards averages. */
   partial: boolean;
 }
 
-export function buildTrend(name: MetricName, loaded: CycleDays, records: TrendRecords, now: number) {
+export function buildTrend(name: MetricName, loaded: CycleDays, records: TrendRecords) {
   const metric: Metric = METRICS[name];
   const show = (value: number) => metric.format?.(value) ?? round(value, metric.digits);
 
-  const points = loaded.days.map(({ day, cycles }): Point => {
-    const cycle = mainCycle(cycles, now);
+  const points = loaded.days.map(({ day, date, main: cycle }): Point => {
     return {
       day,
+      date,
       value: cycle ? readMetric(metric, cycle, records) : null,
       partial: metric.from === "cycle" && cycle !== undefined && !cycle.end
     };
   });
 
-  const complete = points.flatMap(({ day, value, partial }) =>
-    typeof value === "number" && !partial ? [{ day, value }] : []
+  const complete = points.flatMap(({ day, date, value, partial }) =>
+    typeof value === "number" && !partial ? [{ day, date, value }] : []
   );
   const average = (items: { value: number }[]) =>
     items.length ? show(items.reduce((sum, item) => sum + item.value, 0) / items.length) : null;
@@ -65,7 +66,7 @@ export function buildTrend(name: MetricName, loaded: CycleDays, records: TrendRe
     const [first, ...rest] = complete;
     if (!first) return null;
     const best = rest.reduce((a, b) => (better(b.value, a.value) ? b : a), first);
-    return { value: show(best.value), date: formatDay(best.day) };
+    return { value: show(best.value), date: best.date };
   };
 
   // Weeks count back from the last day, so only the oldest can be short.
@@ -90,12 +91,12 @@ export function buildTrend(name: MetricName, loaded: CycleDays, records: TrendRe
     high: extreme((a, b) => a > b),
     weekly,
     daily: Object.fromEntries(
-      points.flatMap(({ day, value }) =>
-        value === null ? [] : [[formatDay(day), typeof value === "number" ? show(value) : value]]
+      points.flatMap(({ date, value }) =>
+        value === null ? [] : [[date, typeof value === "number" ? show(value) : value]]
       )
     ),
-    missing_days: points.filter(({ value }) => value === null).map(({ day }) => formatDay(day)),
-    ...(partial ? { in_progress_not_averaged: formatDay(partial.day) } : {})
+    missing_days: points.filter(({ value }) => value === null).map(({ date }) => date),
+    ...(partial ? { in_progress_not_averaged: partial.date } : {})
   };
 }
 

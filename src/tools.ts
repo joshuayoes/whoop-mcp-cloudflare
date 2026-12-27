@@ -6,7 +6,6 @@ import {
   formatDay,
   loadCycles,
   localDay,
-  mainCycle,
   MAX_DAYS,
   planRange,
   type CycleDays,
@@ -34,6 +33,27 @@ const range = {
   end: date("Last day, included. Defaults to today")
 };
 
+// Built once at startup, because a new server is made for every request.
+const SUMMARY_INPUT = z.object({ date: date("The day. Defaults to today") });
+const RANGE_INPUT = z.object(range);
+const SLEEP_INPUT = z.object({
+  ...range,
+  include_naps: z.boolean().default(false).describe("Also return naps.")
+});
+const TRENDS_INPUT = z.object({
+  metrics: z
+    .array(z.enum(METRIC_NAMES))
+    .min(1)
+    .default(["recovery_score", "hrv", "resting_hr", "sleep_duration", "strain"]),
+  days: z
+    .number()
+    .int()
+    .min(7, "The minimum is 7 days.")
+    .max(MAX_DAYS, `The maximum is ${MAX_DAYS} days. Ask for a shorter range.`)
+    .default(30)
+    .describe("How many days back to look, including today.")
+});
+
 export function createServer(env: Env): McpServer {
   const server = new McpServer({ name: "whoop", version: "1.0.0" }, { instructions: INSTRUCTIONS });
 
@@ -42,7 +62,7 @@ export function createServer(env: Env): McpServer {
     {
       title: "WHOOP daily summary",
       description: "Recovery, sleep, strain and workouts for one WHOOP day. Best for questions about today.",
-      inputSchema: z.object({ date: date("The day. Defaults to today") }),
+      inputSchema: SUMMARY_INPUT,
       annotations: READ_ONLY
     },
     ({ date }) => run(env, (client, now) => dailySummary(client, now, date))
@@ -53,7 +73,7 @@ export function createServer(env: Env): McpServer {
     {
       title: "WHOOP recovery",
       description: `Daily recovery score, HRV, resting heart rate, blood oxygen and skin temperature. Up to ${MAX_DAYS} days.`,
-      inputSchema: z.object(range),
+      inputSchema: RANGE_INPUT,
       annotations: READ_ONLY
     },
     (input) => run(env, (client, now) => recovery(client, now, { ...input, days: 7 }))
@@ -64,10 +84,7 @@ export function createServer(env: Env): McpServer {
     {
       title: "WHOOP sleep",
       description: `Sleep stages, sleep needed, efficiency, consistency and respiratory rate for each night. Up to ${MAX_DAYS} days.`,
-      inputSchema: z.object({
-        ...range,
-        include_naps: z.boolean().default(false).describe("Also return naps.")
-      }),
+      inputSchema: SLEEP_INPUT,
       annotations: READ_ONLY
     },
     ({ include_naps, ...input }) =>
@@ -79,7 +96,7 @@ export function createServer(env: Env): McpServer {
     {
       title: "WHOOP strain and workouts",
       description: `Daily strain, plus each workout's sport, duration, strain, heart rate and time in heart rate zones. Up to ${MAX_DAYS} days.`,
-      inputSchema: z.object(range),
+      inputSchema: RANGE_INPUT,
       annotations: READ_ONLY
     },
     (input) => run(env, (client, now) => activity(client, now, { ...input, days: 7 }))
@@ -91,19 +108,7 @@ export function createServer(env: Env): McpServer {
       title: "WHOOP trends",
       description:
         "Daily values, weekly averages, low and high for chosen metrics over the last 7 to 90 days. Best for questions about change over time.",
-      inputSchema: z.object({
-        metrics: z
-          .array(z.enum(METRIC_NAMES))
-          .min(1)
-          .default(["recovery_score", "hrv", "resting_hr", "sleep_duration", "strain"]),
-        days: z
-          .number()
-          .int()
-          .min(7, "The minimum is 7 days.")
-          .max(MAX_DAYS, `The maximum is ${MAX_DAYS} days. Ask for a shorter range.`)
-          .default(30)
-          .describe("How many days back to look, including today.")
-      }),
+      inputSchema: TRENDS_INPUT,
       annotations: READ_ONLY
     },
     ({ metrics, days }) => run(env, (client, now) => trends(client, now, metrics, days))
@@ -133,8 +138,7 @@ async function dailySummary(client: WhoopClient, now: number, date?: string) {
     client.list("/activity/sleep", plan.window),
     client.list("/activity/workout", plan.window)
   ]);
-  const cycles = loaded.days[0]?.cycles ?? [];
-  const cycle = mainCycle(cycles, now);
+  const { cycles = [], main: cycle } = loaded.days[0] ?? {};
   const recovery = cycle && byCycle(recoveries).get(cycle.id);
   const night = cycle && mainSleeps(sleeps).get(cycle.id);
   const ids = new Set(cycles.map(({ id }) => id));
@@ -193,13 +197,12 @@ async function activity(client: WhoopClient, now: number, request: RangeRequest)
     client.list("/activity/workout", plan.window)
   ]);
   const workouts = groupWorkouts(records, loaded);
-  const days = loaded.days.flatMap(({ day, cycles }) => {
+  const days = loaded.days.flatMap(({ day, date, main: cycle }) => {
     const done = (workouts.get(day) ?? []).map(formatWorkout);
-    const cycle = mainCycle(cycles, now);
     if (!cycle && !done.length) return [];
     return [
       {
-        date: formatDay(day),
+        date,
         ...(cycle && !cycle.end ? { in_progress: true } : {}),
         strain: cycle ? formatStrain(cycle) : "missing",
         workouts: done
@@ -226,7 +229,7 @@ async function trends(
   return {
     ...describeRange(loaded),
     metrics: Object.fromEntries(
-      metrics.map((name) => [name, buildTrend(name, loaded, records, now)])
+      metrics.map((name) => [name, buildTrend(name, loaded, records)])
     )
   };
 }
@@ -238,13 +241,13 @@ function describeRange({ range }: CycleDays) {
 }
 
 function missingDays(loaded: CycleDays, isMissing: (day: CycleDays["days"][number]) => boolean) {
-  return loaded.days.filter(isMissing).map(({ day }) => formatDay(day));
+  return loaded.days.filter(isMissing).map(({ date }) => date);
 }
 
 /** One dated entry per record. Days that produce none are listed as missing. */
 function listDays<Entry extends object>(loaded: CycleDays, entries: (cycle: Cycle) => Entry[]) {
-  const found = loaded.days.map(({ day, cycles }) => ({
-    date: formatDay(day),
+  const found = loaded.days.map(({ date, cycles }) => ({
+    date,
     entries: cycles.flatMap(entries)
   }));
   return {
