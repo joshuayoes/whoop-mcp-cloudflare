@@ -1,5 +1,5 @@
 import { reset, runDurableObjectAlarm } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tokenStore, type Env } from "../src/config";
 import { FakeWhoop, OWNER } from "./fake-whoop";
 import {
@@ -27,6 +27,10 @@ let whoop: FakeWhoop;
 beforeEach(async () => {
   await reset();
   whoop = new FakeWhoop().install();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 const isConnected = () => tokenStore(env).isConnected();
@@ -202,6 +206,36 @@ describe("disconnecting", () => {
     expect(await isConnected()).toBe(true);
   });
 
+  it("can be confirmed again if removing Claude's access fails", async () => {
+    const { access_token } = await connect();
+    const browser = new Browser(env);
+    await loginToDisconnect(browser);
+    const failing = vi.spyOn(env.OAUTH_KV, "delete").mockRejectedValue(new Error("KV limit"));
+    expect((await browser.post("/disconnect/confirm")).status).toBe(503);
+    expect(await isConnected()).toBe(false);
+
+    failing.mockRestore();
+    expect((await browser.post("/disconnect/confirm")).status).toBe(200);
+    expect((await call(toolRequest("get_recovery", {}, access_token))).status).toBe(401);
+    expect((await browser.post("/disconnect/confirm")).status).toBe(403);
+  });
+
+  it("doesn't let an old confirmation undo a new sign-in", async () => {
+    await connect();
+    const browser = new Browser(env);
+    await loginToDisconnect(browser);
+    await connect();
+    expect((await browser.post("/disconnect/confirm")).status).toBe(403);
+    expect(await isConnected()).toBe(true);
+  });
+
+  it("deletes nothing for a made-up sign-in", async () => {
+    const deleted = vi.spyOn(env.OAUTH_KV, "delete");
+    const response = await new Browser(env).fetch("/callback?state=disconnect-made-up&code=x");
+    expect(response.status).toBe(400);
+    expect(deleted).not.toHaveBeenCalled();
+  });
+
   it("forgets an unconfirmed disconnect", async () => {
     await connect();
     const browser = new Browser(env);
@@ -226,6 +260,42 @@ describe("disconnecting", () => {
     resolve();
     expect(await refreshing).toEqual({ ok: false, reason: "reconnect" });
     expect(await isConnected()).toBe(false);
+  });
+});
+
+describe("odd requests", () => {
+  it("sends plain HTTP to HTTPS", async () => {
+    const response = await call(new Request("http://whoop.example.workers.dev/authorize?a=1"));
+    expect(response.status).toBe(308);
+    expect(response.headers.get("Location")).toBe(`${ORIGIN}/authorize?a=1`);
+    expect((await call(new Request("http://localhost:8787/"))).status).toBe(200);
+  });
+
+  it("doesn't use up a sign-in when only asked for headers", async () => {
+    const browser = new Browser(env);
+    const page = await browser.fetch(await authorizePath(await newClient()));
+    const approved = await browser.post("/authorize", {
+      handle: handleIn(await page.text()),
+      decision: "approve"
+    });
+    const callback = whoopCallback(approved);
+    expect((await browser.fetch(callback, { method: "HEAD" })).status).toBe(404);
+    expect((await browser.fetch(callback)).headers.get("Location")).toContain(CLAUDE);
+  });
+
+  it("refuses an approval that isn't a form", async () => {
+    const request = new Request(`${ORIGIN}/authorize`, {
+      method: "POST",
+      headers: { Origin: ORIGIN, "Content-Type": "application/json" },
+      body: "{}"
+    });
+    expect((await call(request)).status).toBe(400);
+  });
+
+  it("won't store an oversized registration", async () => {
+    expect((await register(CLAUDE, "x".repeat(10_000))).status).toBe(413);
+    expect((await env.OAUTH_KV.list()).keys).toEqual([]);
+    expect((await register(CLAUDE)).status).toBe(201);
   });
 });
 

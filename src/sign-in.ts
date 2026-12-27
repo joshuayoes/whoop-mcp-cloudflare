@@ -66,10 +66,11 @@ export const signInHandler = {
 } satisfies ExportedHandler<Env>;
 
 async function route(request: Request, url: URL, env: EnvWithOAuth): Promise<Response> {
-  const method = request.method === "HEAD" ? "GET" : request.method;
+  const { method } = request;
+  // Only these two answer HEAD. The others start or finish a sign-in, which looking mustn't do.
   const target = `${method} ${url.pathname}`;
-  if (target === "GET /") return homePage(url.origin, env);
-  if (target === "GET /disconnect") return disconnectPage();
+  if (target === "GET /" || target === "HEAD /") return homePage(url.origin, env);
+  if (target === "GET /disconnect" || target === "HEAD /disconnect") return disconnectPage();
 
   if (method === "POST" && request.headers.get("Origin") !== url.origin) {
     return messagePage("Request refused", "This form was sent from another site.", 403);
@@ -125,7 +126,8 @@ async function decideApproval(
   env: EnvWithOAuth,
   app: WhoopApp
 ): Promise<Response> {
-  const form = await request.formData();
+  const form = await request.formData().catch(() => null);
+  if (!form) return messagePage("Request refused", "That wasn't the approval form. Start again from Claude.", 400);
   const handle = String(form.get("handle") ?? "");
   if (form.get("decision") !== "approve") {
     const denied = await env.OAUTH_PROVIDER.denyConsent(request, handle);
@@ -222,12 +224,13 @@ async function finishDisconnectLogin(
   app: WhoopApp
 ): Promise<Response> {
   const key = await stateKey(url.searchParams.get("state") ?? "");
-  const expected = await env.OAUTH_KV.get(key);
-  await env.OAUTH_KV.delete(key);
   const nonce = readCookie(request, STATE_COOKIE);
-  if (!expected || !nonce || (await sha256(nonce)) !== expected) {
+  const expected = nonce && (await env.OAUTH_KV.get(key));
+  if (!expected || (await sha256(nonce)) !== expected) {
     return messagePage("Start again", "This sign-in expired, was already used, or began in another browser.", 400);
   }
+  // Only after the check: deletes are limited each day, so strangers mustn't be able to cause them.
+  await env.OAUTH_KV.delete(key);
   if (url.searchParams.has("error")) {
     return messagePage("Still connected", "The WHOOP sign-in was cancelled, so nothing changed.", 200);
   }
@@ -252,7 +255,12 @@ async function confirmDisconnect(request: Request, env: EnvWithOAuth): Promise<R
   if (!result.ok) {
     return messagePage("Sign in again to disconnect", "Your confirmation expired or was already used. Nothing changed just now.", 403);
   }
-  await revokeClaude(env, String(owner));
+  try {
+    await revokeClaude(env, String(owner));
+  } catch {
+    return messagePage("Almost disconnected", "WHOOP is disconnected, but Claude's access couldn't be removed. Go back and confirm again within 10 minutes.", 503);
+  }
+  await tokenStore(env).forgetDisconnect();
   const headers = new Headers({ "Set-Cookie": cookie(TICKET_COOKIE, "", 0) });
   return disconnectedPage(result.revoked, headers);
 }
