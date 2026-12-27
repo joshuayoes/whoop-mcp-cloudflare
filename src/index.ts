@@ -21,7 +21,15 @@ const mcpHandler = {
     // Claude's token has done its job, so it goes no further.
     const headers = new Headers(request.headers);
     headers.delete("Authorization");
-    return toolRunner(env).handleMcp(whoopUserId, new Request(request, { headers }));
+    try {
+      return await toolRunner(env).handleMcp(whoopUserId, new Request(request, { headers }));
+    } catch {
+      // Cloudflare can restart the object at any time, such as during a deploy.
+      return Response.json(
+        { error: "temporarily_unavailable", error_description: "The connector was interrupted. Try again." },
+        { status: 503 }
+      );
+    }
   }
 } satisfies ExportedHandler<Env, unknown, unknown, Partial<SessionProps>>;
 

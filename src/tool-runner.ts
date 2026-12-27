@@ -11,7 +11,11 @@ import { createServer } from "./tools";
 export class ToolRunner extends DurableObject<Env> {
   /** Answers one MCP request. The Worker has already checked the owner; this checks again. */
   async handleMcp(whoopUserId: number, request: Request): Promise<Response> {
+    // Always read the whole body: one left unread, as in a refused request, keeps the object awake.
+    const body = await request.arrayBuffer();
     if (!isOwner(this.env, whoopUserId)) return new Response(null, { status: 403 });
-    return createMcpHandler(() => createServer(this.env)).fetch(request);
+    return createMcpHandler(() => createServer(this.env)).fetch(
+      new Request(request, { body: body.byteLength ? body : null })
+    );
   }
 }

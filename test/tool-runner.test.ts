@@ -1,4 +1,4 @@
-import { reset } from "cloudflare:test";
+import { abortAllDurableObjects, evictDurableObject, reset } from "cloudflare:test";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { toolRunner, tokenStore } from "../src/config";
 import { ToolRunner } from "../src/tool-runner";
@@ -53,4 +53,40 @@ it("lets a disconnect through while a tool call is refreshing, and keeps it disc
   expect(result.isError).toBe(true);
   expect(result.content[0].text).toContain("reconnected");
   expect(await tokenStore(env).isConnected()).toBe(false);
+});
+
+it("keeps working after Cloudflare shuts down or restarts the objects", async () => {
+  // Shutting down waits for timers, and WHOOP requests start a 15-second one.
+  vi.spyOn(AbortSignal, "timeout").mockImplementation(() => new AbortController().signal);
+  const { access_token } = await connect();
+  const expectReply = async () => {
+    const { result } = await readRpc(await call(toolRequest("get_recovery", {}, access_token)));
+    expect(result.isError).toBeUndefined();
+  };
+  await expectReply();
+  await evictDurableObject(toolRunner(env));
+  await evictDurableObject(tokenStore(env));
+  await expectReply();
+  await abortAllDurableObjects();
+  await expectReply();
+});
+
+it("can shut down after refusing a request", async () => {
+  const refused = await toolRunner(env).handleMcp(2002, toolRequest("get_recovery", {}));
+  expect(refused.status).toBe(403);
+  await evictDurableObject(toolRunner(env));
+
+  const tooLarge = toolRequest("get_recovery", { padding: "x".repeat(5_000_000) });
+  const response = await toolRunner(env).handleMcp(OWNER, tooLarge);
+  expect(response.status).toBe(413);
+  await response.text();
+  await evictDurableObject(toolRunner(env));
+});
+
+it("answers cleanly when the object fails, without giving details", async () => {
+  const { access_token } = await connect();
+  vi.spyOn(ToolRunner.prototype, "handleMcp").mockRejectedValue(new Error("internal detail"));
+  const response = await call(toolRequest("get_recovery", {}, access_token));
+  expect(response.status).toBe(503);
+  expect(await response.text()).not.toContain("internal detail");
 });
