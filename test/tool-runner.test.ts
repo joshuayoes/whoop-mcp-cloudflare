@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { toolRunner, tokenStore } from "../src/config";
 import { ToolRunner } from "../src/tool-runner";
 import { FakeWhoop, OWNER } from "./fake-whoop";
-import { Browser, call, connect, env, readRpc, toolRequest, whoopCallback } from "./helpers";
+import { Browser, call, connect, env, ORIGIN, readRpc, toolRequest, whoopCallback } from "./helpers";
 
 let whoop: FakeWhoop;
 beforeEach(async () => {
@@ -89,4 +89,32 @@ it("answers cleanly when the object fails, without giving details", async () => 
   const response = await call(toolRequest("get_recovery", {}, access_token));
   expect(response.status).toBe(503);
   expect(await response.text()).not.toContain("internal detail");
+});
+
+it("refuses subscriptions, which would hold the object open", async () => {
+  const listen = new Request(`${ORIGIN}/mcp`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      "MCP-Protocol-Version": "2026-07-28",
+      "Mcp-Method": "subscriptions/listen"
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "subscriptions/listen",
+      params: {
+        notifications: { toolsListChanged: true },
+        _meta: {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+          "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" },
+          "io.modelcontextprotocol/clientCapabilities": {}
+        }
+      }
+    })
+  });
+  const reply = await readRpc(await toolRunner(env).handleMcp(OWNER, listen));
+  expect(reply.error.message).toContain("Subscription limit");
+  await evictDurableObject(toolRunner(env));
 });
