@@ -15,9 +15,15 @@
   // No id: Wrangler and the Deploy button create the namespace.
   "kv_namespaces": [{ "binding": "OAUTH_KV" }],
   "durable_objects": {
-    "bindings": [{ "name": "TOKEN_STORE", "class_name": "TokenStore" }]
+    "bindings": [
+      { "name": "TOKEN_STORE", "class_name": "TokenStore" },
+      { "name": "TOOL_RUNNER", "class_name": "ToolRunner" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TokenStore"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["TokenStore"] },
+    { "tag": "v2", "new_sqlite_classes": ["ToolRunner"] }
+  ],
   // Off on purpose: request logs would record the login codes in callback URLs.
   "observability": { "enabled": false }
 }

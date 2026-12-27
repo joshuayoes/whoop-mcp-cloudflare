@@ -1,9 +1,11 @@
 import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import type { TokenStore } from "./token-store";
+import type { ToolRunner } from "./tool-runner";
 
 export interface Env {
   OAUTH_KV: KVNamespace;
   TOKEN_STORE: DurableObjectNamespace<TokenStore>;
+  TOOL_RUNNER: DurableObjectNamespace<ToolRunner>;
   WHOOP_CLIENT_ID?: string;
   WHOOP_CLIENT_SECRET?: string;
   OWNER_WHOOP_ID?: string;
@@ -35,4 +37,8 @@ export function whoopApp(env: Env): { id: string; secret: string } | null {
 
 export function tokenStore(env: Env): DurableObjectStub<TokenStore> {
   return env.TOKEN_STORE.get(env.TOKEN_STORE.idFromName("owner"));
+}
+
+export function toolRunner(env: Env): DurableObjectStub<ToolRunner> {
+  return env.TOOL_RUNNER.get(env.TOOL_RUNNER.idFromName("owner"));
 }
